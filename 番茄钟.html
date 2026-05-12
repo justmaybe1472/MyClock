@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>番茄钟</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: #1a1a2e;
+  color: #e0e0e0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: 100vh;
+}
+#timer-wrap { position: relative; width: 260px; height: 260px; margin-bottom: 24px; }
+#ring { width: 260px; height: 260px; transform: rotate(-90deg); }
+.ring-bg { fill: none; stroke: rgba(255,255,255,0.06); stroke-width: 5; }
+.ring-fg { fill: none; stroke: #e94560; stroke-width: 5; stroke-linecap: round; transition: stroke-dashoffset 0.9s linear, stroke 0.3s; }
+#display { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); text-align: center; }
+#time { font-size: 56px; font-weight: 200; letter-spacing: 4px; font-variant-numeric: tabular-nums; color: #fff; }
+#phase { font-size: 14px; margin-top: 6px; letter-spacing: 2px; color: #e94560; transition: color 0.3s; }
+#dots { display: flex; gap: 12px; margin-bottom: 28px; }
+.dot { width: 12px; height: 12px; border-radius: 50%; background: rgba(255,255,255,0.12); transition: all 0.3s; }
+.dot.on { background: #e94560; box-shadow: 0 0 8px rgba(233,69,96,0.5); }
+#btns { display: flex; gap: 10px; align-items: center; }
+.btn { border: none; cursor: pointer; transition: all 0.2s; outline: none; }
+.btn:active { transform: scale(0.94); }
+.btn-main {
+  width: 110px; height: 110px; border-radius: 50%;
+  font-size: 18px; letter-spacing: 2px;
+}
+.btn-sub {
+  height: 38px; padding: 0 18px; border-radius: 19px;
+  font-size: 13px; letter-spacing: 1px;
+  background: rgba(255,255,255,0.07); color: #999;
+}
+.btn-sub:hover { background: rgba(255,255,255,0.14); color: #fff; }
+
+/* state colors */
+body.work .ring-fg { stroke: #e94560; }
+body.work #phase { color: #e94560; }
+body.work .dot.on { background: #e94560; box-shadow: 0 0 8px rgba(233,69,96,0.5); }
+body.short .ring-fg { stroke: #4ecca3; }
+body.short #phase { color: #4ecca3; }
+body.short .dot.on { background: #4ecca3; box-shadow: 0 0 8px rgba(78,204,163,0.5); }
+body.long  .ring-fg { stroke: #4e8cca; }
+body.long  #phase { color: #4e8cca; }
+body.long  .dot.on { background: #4e8cca; box-shadow: 0 0 8px rgba(78,140,202,0.5); }
+
+.btn-start { background: #e94560; color: #fff; box-shadow: 0 4px 20px rgba(233,69,96,0.3); }
+.btn-start:hover { box-shadow: 0 4px 28px rgba(233,69,96,0.5); }
+.btn-pause { background: #f0c040; color: #1a1a2e; box-shadow: 0 4px 20px rgba(240,192,64,0.25); }
+.btn-resume { background: #4ecca3; color: #1a1a2e; box-shadow: 0 4px 20px rgba(78,204,163,0.25); }
+</style>
+</head>
+<body class="work">
+
+<div id="timer-wrap">
+  <svg id="ring" viewBox="0 0 200 200">
+    <circle class="ring-bg" cx="100" cy="100" r="92"/>
+    <circle class="ring-fg" cx="100" cy="100" r="92" id="fg"/>
+  </svg>
+  <div id="display">
+    <div id="time">25:00</div>
+    <div id="phase">专注工作</div>
+  </div>
+</div>
+
+<div id="dots">
+  <span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span>
+</div>
+
+<div id="btns">
+  <button class="btn btn-sub" id="btnReset">重置</button>
+  <button class="btn btn-main btn-start" id="btnMain">开始</button>
+  <button class="btn btn-sub" id="btnSkip">跳过</button>
+</div>
+
+<script>
+const WORK = 25 * 60, SHORT = 5 * 60, LONG = 15 * 60, MAX_DOTS = 4;
+const C = 2 * Math.PI * 92; // ring circumference
+
+let state = 'idle';   // idle | running | paused
+let phase = 'work';    // work | short | long
+let count = 0;         // completed pomodoros
+let left = WORK, total = WORK;
+let timer = null;
+
+const $time = document.getElementById('time');
+const $phase = document.getElementById('phase');
+const $fg = document.getElementById('fg');
+const $dots = document.querySelectorAll('#dots .dot');
+const $main = document.getElementById('btnMain');
+const $body = document.body;
+
+$fg.style.strokeDasharray = C;
+$fg.style.strokeDashoffset = '0';
+
+// --- helpers ---
+function fmt(s) { return String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0'); }
+
+function draw() {
+  $time.textContent = fmt(left);
+  $fg.style.strokeDashoffset = -(C * (1 - left / total));
+  document.title = fmt(left) + ' - 番茄钟';
+}
+
+function setPhase(p) {
+  phase = p;
+  $body.className = p;
+  if (p === 'work') { left = WORK; total = WORK; $phase.textContent = '专注工作'; }
+  else if (p === 'short') { left = SHORT; total = SHORT; $phase.textContent = '短休息'; }
+  else { left = LONG; total = LONG; $phase.textContent = '长休息'; }
+  draw();
+}
+
+function updateDots() {
+  $dots.forEach((d,i) => d.classList.toggle('on', i < count));
+}
+
+function setBtn(type, text) {
+  $main.className = 'btn btn-main ' + type;
+  $main.textContent = text;
+}
+
+// --- timer ---
+function tick() {
+  if (left <= 0) {
+    clearInterval(timer); timer = null;
+    endSession();
+    return;
+  }
+  left--;
+  draw();
+}
+
+function endSession() {
+  notify();
+  if (phase === 'work') {
+    count++;
+    if (count >= MAX_DOTS) { count = 0; setPhase('long'); }
+    else { setPhase('short'); }
+  } else {
+    setPhase('work');
+  }
+  updateDots();
+  timer = setInterval(tick, 1000);
+}
+
+// --- controls ---
+function start() {
+  timer = setInterval(tick, 1000);
+  state = 'running';
+  setBtn('btn-pause', '暂停');
+}
+
+function pause() {
+  clearInterval(timer); timer = null;
+  state = 'paused';
+  setBtn('btn-resume', '继续');
+}
+
+function reset() {
+  clearInterval(timer); timer = null;
+  state = 'idle'; count = 0;
+  setPhase('work');
+  updateDots();
+  setBtn('btn-start', '开始');
+}
+
+function skip() {
+  clearInterval(timer);
+  state = 'running';
+  endSession();
+  setBtn('btn-pause', '暂停');
+}
+
+// --- notification ---
+function notify() {
+  let title, body;
+  if (phase === 'work') {
+    title = '番茄完成！';
+    body = count+1 >= MAX_DOTS ? '该来一次长休息了（15分钟）' : '休息一下（5分钟）';
+  } else if (phase === 'short') {
+    title = '休息结束'; body = '开始新的番茄钟吧！';
+  } else {
+    title = '长休息结束'; body = '开始新的循环！';
+  }
+  if ('Notification' in window && Notification.permission === 'granted') {
+    new Notification(title, { body, icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🍅</text></svg>' });
+  }
+}
+
+// --- events ---
+$main.addEventListener('click', () => {
+  if (state === 'idle' || state === 'paused') start();
+  else pause();
+});
+document.getElementById('btnReset').addEventListener('click', reset);
+document.getElementById('btnSkip').addEventListener('click', skip);
+
+// --- init ---
+if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+draw(); updateDots(); setBtn('btn-start', '开始');
+</script>
+</body>
+</html>
